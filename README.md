@@ -9,7 +9,7 @@
 
 **把封面风格、模型参数与标题布局保存成可锁定的 style-pack，重复生成并检查一套封面。**
 
-`v0.5.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
+`v0.8.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
 
 [Website](https://coverlock.lei6393.com) · [Demo record](docs/demo-results.json)
 
@@ -28,7 +28,7 @@
 
 stylepack.py 管理 YAML 和锁定摘要；模型 adapter 生成无文字底图；compose.py 按 rules.py 的尺寸与安全区排标题；gallery.py 读取实际合成时的合规记录拼图。模型能力与本地排版检查是不同环节。
 
-平台规则在 [assets/rules](assets/rules/)，示例风格在 [assets/stylepacks/example.yaml](assets/stylepacks/example.yaml)。v0.5.0 会在模型覆盖参数生效前验证原始 pack 的锁。
+平台规则在 [assets/rules](assets/rules/)，示例风格在 [assets/stylepacks/example.yaml](assets/stylepacks/example.yaml)。应用模型覆盖参数前，会先验证原始 pack 的锁。
 
 ## 安装
 

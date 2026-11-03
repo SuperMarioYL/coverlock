@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.8.0",
   "scope": "Three-cover locked-pack demo using the shipped deterministic mock backend. Verifies local composition and gallery behavior, not remote image quality or platform acceptance.",
   "inputs": [
     {

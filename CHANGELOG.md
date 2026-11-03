@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-04
+
+### Fixed
+
+- **The gallery audits every cover on disk, not just the first 10** — `build_gallery`
+  truncated the discovered cover list before auditing, so a set with more than 10
+  covers self-proved only a subset: a non-compliant `cover_11.png` was never checked
+  and the footer still read `size-compliant 10/10 · titles-in-safe-zone 10/10` with
+  exit 0 and `all_compliant=True`. `max_covers` now caps only the contact-sheet
+  placement while the footer and the CLI exit code describe the whole set
+  (`10/11` and exit 1 in the reproduction).
+- **Unknown `--platform` / `--size` is a clean usage error** — `gen` (both the pack
+  and packless paths) and `rules` resolved the rule table and named size without
+  translating the library's `RuleError`, so a typo'd value escaped as a raw
+  traceback with exit 1 while every other user-input failure prints `Error: …` and
+  exits 2 (e.g. an unknown `--model`). All three sites now share the same
+  `BadParameter` translation.
+- **Titles starting with `#` are no longer dropped** — `_read_titles` filtered out any
+  line starting with `#` (an undocumented comment convention), silently discarding
+  legitimate numbered titles like `#1 极简封面` even though `--titles` and the README
+  promise one cover title per line. Every non-blank line is now a title; an
+  empty/all-blank file still raises.
+- **`layout.title_style.align: left|right` is honoured per line** — `_draw_title`
+  centred every wrapped line inside the title block regardless of the locked align,
+  so a pack that locked `left`/`right` still produced centre-ragged lines. The align
+  now positions each line (left → block start, right → block end, centre unchanged).
+- **Version surfaces back in lockstep** — both README badges still advertised
+  `v0.5.0`, the demo record said `0.6.0`, and the changelog's `[Unreleased]` link
+  pointed at `v0.6.0` with no `[0.7.0]` definition at all. Every surface
+  (`VERSION`, `pyproject.toml`, `__version__`, README badges in both locales,
+  `docs/demo-results.json`, this changelog, and `web/site.json` in its existing
+  mixed prefix style) now agrees, guarded by `tests/test_version.py`.
+
 ## [0.7.0] - 2026-09-24
 
 ### Fixed
@@ -160,7 +193,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CLI** (`coverlock`) — the full `init → lock → gen → regen → gallery` loop,
   plus `models` and `rules` introspection commands.
 
-[Unreleased]: https://github.com/SuperMarioYL/coverlock/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/coverlock/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.3.0...v0.4.0

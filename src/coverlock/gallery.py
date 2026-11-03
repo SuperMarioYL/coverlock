@@ -365,14 +365,23 @@ def build_gallery(
             and to re-verify the lock; may be ``None`` to infer from the sidecar).
         covers_dir: directory holding ``cover_NN.png`` (as written by ``gen``).
         out_path: where to write the gallery (default ``<covers_dir>/gallery.png``).
-        max_covers: cap the number of covers placed (the thesis artifact is 10).
+        max_covers: cap how many covers are PLACED in the sheet (the thesis
+            artifact is 10 cells). Every cover on disk is still audited, so the
+            footer/exit code describe the whole set.
         thumb_width: per-cover thumbnail width in the grid.
 
     Returns:
         A :class:`GalleryReport` whose ``footer`` is the compliance self-proof.
     """
     covers_dir = Path(covers_dir)
-    cover_paths = _discover_covers(covers_dir)[:max_covers]
+    # Audit EVERY cover on disk; ``max_covers`` caps only how many are PLACED in
+    # the contact sheet. Truncating the file list before auditing (the previous
+    # behaviour) meant a set with more than ``max_covers`` covers reported a full
+    # pass over a strict subset: cover 11..N were never checked, so a
+    # non-compliant cover past the grid still yielded ``size-compliant 10/10``,
+    # all_compliant=True and exit 0 — the footer lying about a set it didn't
+    # actually check.
+    cover_paths = _discover_covers(covers_dir)
 
     platform = "xiaohongshu"
     titles: Optional[list[str]] = None
@@ -421,7 +430,7 @@ def build_gallery(
         for p in cover_paths
     ]
 
-    report_image = _compose_grid(cover_paths, audits, thumb_width=thumb_width)
+    report_image = _compose_grid(audits, max_covers=max_covers, thumb_width=thumb_width)
     dest = Path(out_path) if out_path else covers_dir / "gallery.png"
     dest.parent.mkdir(parents=True, exist_ok=True)
     report_image.save(dest)
@@ -438,16 +447,23 @@ def build_gallery(
 
 
 def _compose_grid(
-    cover_paths: Sequence[Path],
     audits: Sequence[CoverAudit],
     *,
+    max_covers: int,
     thumb_width: int,
 ) -> Image.Image:
-    n = len(cover_paths)
+    """Draw the contact sheet for the first ``max_covers`` audits.
+
+    The footer counts ALL audits, not just the placed ones: ``max_covers`` is a
+    contact-sheet layout cap (the thesis artifact is 10 cells), never a licence
+    to ignore covers that exist on disk.
+    """
+    placed = audits[:max_covers]
+    n = len(placed)
     rows, cols = _grid_shape(n)
 
     # Uniform thumbnail cells (use the first cover's aspect for the cell height).
-    with Image.open(cover_paths[0]) as first:
+    with Image.open(placed[0].path) as first:
         fw, fh = first.size
     aspect = fh / fw if fw else 1.25
     thumb_h = int(round(thumb_width * aspect))
@@ -473,7 +489,7 @@ def _compose_grid(
     draw.text((margin, margin), "CoverLock · consistency gallery", font=title_font, fill=_FOOTER_TEXT)
 
     top = margin + header_h
-    for i, (cover_path, audit) in enumerate(zip(cover_paths, audits)):
+    for i, audit in enumerate(placed):
         r, c = divmod(i, cols)
         x = margin + c * (thumb_width + gutter)
         y = top + r * (thumb_h + gutter)
@@ -481,7 +497,7 @@ def _compose_grid(
         # Card backdrop.
         draw.rounded_rectangle((x - 6, y - 6, x + thumb_width + 6, y + thumb_h + 6), radius=14, fill=_CARD_BG)
 
-        with Image.open(cover_path) as im:
+        with Image.open(audit.path) as im:
             thumb = im.convert("RGB").resize((thumb_width, thumb_h), Image.LANCZOS)
         canvas.paste(thumb, (x, y))
 
@@ -494,10 +510,12 @@ def _compose_grid(
         bw1 = _text_size(draw, size_label, badge_font)[0] + 24
         _draw_badge(draw, x + thumb_width - bw2 - bw1 - 20, by, size_label, audit.size_compliant, badge_font)
 
-    # Footer self-proof.
+    # Footer self-proof — counted over EVERY audited cover, including those past
+    # the placement cap, so the numbers describe the whole set on disk.
+    total = len(audits)
     size_ok = sum(a.size_compliant for a in audits)
     zone_ok = sum(a.title_in_safe_zone for a in audits)
-    footer = f"size-compliant {size_ok}/{n} · titles-in-safe-zone {zone_ok}/{n}"
+    footer = f"size-compliant {size_ok}/{total} · titles-in-safe-zone {zone_ok}/{total}"
     fy = canvas_h - margin - footer_h + 20
     draw.text((margin, fy), footer, font=footer_font, fill=_FOOTER_TEXT)
 

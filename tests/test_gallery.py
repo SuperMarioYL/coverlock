@@ -470,3 +470,46 @@ def test_gallery_refuses_mismatched_pack(tmp_path):
     with pytest.raises(sp.StylePackError):
         build_gallery(pack_path=path_a, covers_dir=out2)
     assert build_gallery(covers_dir=out2).all_compliant
+
+
+# --------------------------------------------------------------------------- #
+# gallery audits covers past the placement cap (v0.8.0)
+# --------------------------------------------------------------------------- #
+def test_gallery_audits_covers_beyond_max_covers(tmp_path):
+    """Regression for fix-gallery-audits-covers-beyond-cap.
+
+    ``build_gallery`` used to truncate the discovered cover list BEFORE
+    auditing (``_discover_covers(dir)[:max_covers]``), so for a set with more
+    than 10 covers the footer/exit code described a strict subset: a
+    non-compliant cover 11 was never checked and ``size-compliant 10/10`` +
+    ``all_compliant=True`` + exit 0 self-proved a bad set. ``max_covers`` now
+    caps only the contact-sheet PLACEMENT while every cover on disk is audited.
+    """
+    from typer.testing import CliRunner
+
+    from coverlock.cli import app
+
+    path = _locked_mock_pack(tmp_path)
+    pack = sp.load_pack(path)
+    out = tmp_path / "out"
+    sp.render_set(pack, [f"封面标题{i}" for i in range(1, 12)], out)
+
+    # Untouched 11-cover set: every cover is audited and compliant.
+    clean = build_gallery(covers_dir=out)
+    assert clean.total == 11
+    assert clean.footer == "size-compliant 11/11 · titles-in-safe-zone 11/11"
+
+    # Plant a non-compliant cover past the 10-cell placement cap.
+    Image.new("RGB", (500, 500), (200, 200, 200)).save(out / "cover_11.png")
+
+    report = build_gallery(covers_dir=out)
+    assert report.total == 11  # audited, not hidden behind the cap
+    assert report.size_compliant_count == 10
+    assert report.safe_zone_count == 10
+    assert report.all_compliant is False
+    assert report.footer == "size-compliant 10/11 · titles-in-safe-zone 10/11"
+
+    # The CLI self-proof gates on the whole set, not just the placed cells.
+    res = CliRunner().invoke(app, ["gallery", "--out", str(out)])
+    assert res.exit_code == 1
+    assert "10/11" in res.output

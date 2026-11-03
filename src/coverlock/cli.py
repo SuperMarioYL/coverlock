@@ -24,7 +24,7 @@ import typer
 from . import __version__
 from .compose import compose_cover
 from .models import ImageRequest, available_models, get_model
-from .rules import load_platform_rules_cached
+from .rules import RuleError, load_platform_rules_cached
 
 app = typer.Typer(
     name="coverlock",
@@ -52,13 +52,34 @@ def _main(
 
 
 def _read_titles(path: Path) -> list[str]:
+    """Read one cover title per non-blank line.
+
+    Every non-blank line is a title. There is deliberately NO comment syntax: a
+    former ``not ln.startswith("#")`` filter silently discarded legitimately
+    '#'-prefixed titles ("#1 极简封面"), shrinking the set with no warning even
+    though ``--titles`` and the README promise one cover title per line.
+    """
     if not path.is_file():
         raise typer.BadParameter(f"titles file not found: {path}")
     lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()]
-    titles = [ln for ln in lines if ln and not ln.startswith("#")]
+    titles = [ln for ln in lines if ln]
     if not titles:
         raise typer.BadParameter(f"titles file {path} has no usable lines")
     return titles
+
+
+def _rules_and_size(platform: str, size: Optional[str]):
+    """Resolve the platform rule table and the requested named size.
+
+    A typo'd ``--platform`` or ``--size`` is ordinary usage error, not a crash:
+    translate the library's ``RuleError`` into the CLI's standard clean
+    ``BadParameter`` (``Error: …`` + exit 2), exactly like an unknown ``--model``.
+    """
+    try:
+        rules = load_platform_rules_cached(platform)
+        return rules, rules.size(size)
+    except RuleError as exc:
+        raise typer.BadParameter(str(exc))
 
 
 def _echo_cover_line(dest: Path, rep) -> None:
@@ -100,8 +121,7 @@ def gen(
     # -- packless path (no style-pack; a quick offline demo) ---------------- #
     from . import stylepack
 
-    rules = load_platform_rules_cached(platform)
-    size_spec = rules.size(size)
+    rules, size_spec = _rules_and_size(platform, size)
     model_name = model or "mock"
     try:
         image_model = get_model(model_name)
@@ -188,8 +208,7 @@ def _gen_from_pack(
         # The override is in-memory only; the on-disk lock is unaffected.
         sp = stylepack.with_model_override(sp, model)
 
-    rules = load_platform_rules_cached(sp.platform)
-    size_spec = rules.size(size)
+    rules, size_spec = _rules_and_size(sp.platform, size)
     typer.echo(
         f"coverlock gen · pack={sp.id} "
         f"({'locked' if sp.is_locked else 'UNLOCKED'}) · model={sp.model_target} · "
@@ -237,7 +256,10 @@ def rules(
     platform: str = typer.Option("xiaohongshu", "--platform", help="Platform rule table to show."),
 ) -> None:
     """Print the loaded platform rule table (sizes + safe-zones)."""
-    r = load_platform_rules_cached(platform)
+    try:
+        r = load_platform_rules_cached(platform)
+    except RuleError as exc:
+        raise typer.BadParameter(str(exc))
     typer.echo(f"platform: {r.platform} ({r.display_name}) · default={r.default_aspect}")
     for name in r.size_names():
         s = r.size(name)

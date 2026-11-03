@@ -71,6 +71,10 @@ class TitleLayout:
     line_spacing: float
     block: Rect  # tight bounding box of the whole title block, in canvas pixels
     color: tuple[int, int, int]
+    # Alignment the block/lines were laid out for (e.g. "center-top", "left").
+    # Carried here so _draw_title can place each line inside the block per the
+    # pack's layout.title_style.align instead of always centring it.
+    align: str = "center-top"
 
 
 @dataclass
@@ -296,14 +300,20 @@ def layout_title(
         block_w, block_h = _block_size(probe, lines, font, ls)
         if block_w <= area.width and block_h <= area.height:
             block = _placed_block(lines, block_w, block_h, area, defaults.align)
-            return TitleLayout(lines=list(lines), font_size=size, line_spacing=ls, block=block, color=color)
+            return TitleLayout(
+                lines=list(lines), font_size=size, line_spacing=ls,
+                block=block, color=color, align=defaults.align,
+            )
         # Track the smallest attempt in case nothing fits (degenerate box).
         if size == lo:
             # Report the REAL (un-clamped) block so the safe-zone verdict is
             # honest: an overflowing title is reported at its true size and
             # fails safe_zone.contains, matching what _draw_title renders.
             block = _position_block(block_w, block_h, area, defaults.align)
-            best = TitleLayout(lines=list(lines), font_size=size, line_spacing=ls, block=block, color=color)
+            best = TitleLayout(
+                lines=list(lines), font_size=size, line_spacing=ls,
+                block=block, color=color, align=defaults.align,
+            )
 
     if best is not None:
         return best
@@ -322,7 +332,10 @@ def layout_title(
     # Same honesty rule as the degenerate branch: report the real block, not a
     # clamped one, so title_in_safe_zone reflects the actual drawn extent.
     block = _position_block(block_w, block_h, area, defaults.align)
-    return TitleLayout(lines=list(lines), font_size=lo, line_spacing=ls, block=block, color=color)
+    return TitleLayout(
+        lines=list(lines), font_size=lo, line_spacing=ls,
+        block=block, color=color, align=defaults.align,
+    )
 
 
 def _position_block(block_w: int, block_h: int, area: Rect, align: str) -> Rect:
@@ -363,6 +376,21 @@ def _placed_block(lines: Sequence[str], block_w: int, block_h: int, area: Rect, 
     return _position_block(block_w, block_h, area, align)
 
 
+def _line_x(layout: TitleLayout, line_w: int) -> int:
+    """Left edge of one wrapped line inside the layout's block, per ``align``.
+
+    ``_position_block`` already applies the align to the block's origin, but a
+    multi-line block still needs the align applied per line — otherwise every
+    line is centred in the block and a pack's locked ``align: left`` /
+    ``align: right`` has no visible effect on the shorter lines.
+    """
+    if "center" in layout.align or "centre" in layout.align:
+        return layout.block.x + (layout.block.width - line_w) // 2
+    if "right" in layout.align:
+        return layout.block.right - line_w
+    return layout.block.x
+
+
 def _draw_title(img: Image.Image, layout: TitleLayout, font_path: str | None) -> None:
     """Render the resolved title layout onto ``img``."""
     draw = ImageDraw.Draw(img)
@@ -373,7 +401,7 @@ def _draw_title(img: Image.Image, layout: TitleLayout, font_path: str | None) ->
     y = layout.block.y
     for line in layout.lines:
         w = draw.textbbox((0, 0), line, font=font)[2] if line else 0
-        x = layout.block.x + (layout.block.width - w) // 2
+        x = _line_x(layout, w)
         draw.text((x, y), line, font=font, fill=layout.color)
         y += step
 

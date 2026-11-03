@@ -238,3 +238,63 @@ def test_title_color_hex_applied(rules, mock_model):
     visual = _visual(mock_model, "bg", size.width, size.height, seed=1)
     cover = compose_cover(visual, "颜色", rules, size_name="4:5", title_color="#B85C38")
     assert cover.report.fully_compliant
+
+
+# --------------------------------------------------------------------------- #
+# layout.title_style.align is honoured per line (v0.8.0)
+# --------------------------------------------------------------------------- #
+def _drawn_line_x_ranges(img: Image.Image, area: Rect) -> list[tuple[int, int]]:
+    """x-ranges of the visually drawn text lines inside ``area`` (dark pixels)."""
+    px = img.convert("L").load()
+    rows: dict[int, tuple[int, int]] = {}
+    for y in range(area.y, area.bottom):
+        xs = [x for x in range(area.x, area.right) if px[x, y] < 120]
+        if xs:
+            rows[y] = (xs[0], xs[-1])
+    lines: list[list[tuple[int, int]]] = []
+    current: list[tuple[int, int]] = []
+    prev_y = None
+    for y in sorted(rows):
+        if prev_y is not None and y - prev_y > 3:
+            lines.append(current)
+            current = []
+        current.append(rows[y])
+        prev_y = y
+    if current:
+        lines.append(current)
+    return [(min(s for s, _ in ln), max(e for _, e in ln)) for ln in lines]
+
+
+def test_title_align_left_right_positions_lines(rules, mock_model):
+    """Regression for fix-title-align-per-line.
+
+    ``_draw_title`` centred every wrapped line inside the block regardless of
+    ``layout.title_style.align``, so a pack's locked ``align: left`` /
+    ``align: right`` only moved the block origin and left the shorter lines
+    (visually) centred. The align now applies per line.
+    """
+    size = rules.size("4:5")
+    area = rules.title_area(size)
+    title = "第一期极简封面设计思路与第二期内容规划"  # wraps to 2 lines, very different widths
+    # A plain white main visual so the only dark pixels in the title area are glyphs.
+    visual = Image.new("RGB", (size.width, size.height), (255, 255, 255))
+
+    left = compose_cover(visual, title, rules, size_name="4:5", title_align="left")
+    right = compose_cover(visual, title, rules, size_name="4:5", title_align="right")
+    centre = compose_cover(visual, title, rules, size_name="4:5", title_align="center-top")
+
+    for cover in (left, right, centre):
+        assert len(_drawn_line_x_ranges(cover.image, area)) == 2
+
+    left_lines = _drawn_line_x_ranges(left.image, area)
+    right_lines = _drawn_line_x_ranges(right.image, area)
+    centre_lines = _drawn_line_x_ranges(centre.image, area)
+
+    # left: both lines start at the title area's left edge.
+    assert {start for start, _ in left_lines} == {area.x}
+    # right: both lines end at the title area's right edge.
+    assert max(end for _, end in right_lines) <= area.right
+    assert all(abs(end - (area.right - 1)) <= 1 for _, end in right_lines)
+    # centre: the short line is NOT flush to either edge (unchanged behaviour).
+    assert centre_lines[1][0] > area.x
+    assert centre_lines[1][1] < area.right

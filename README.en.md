@@ -9,7 +9,7 @@
 
 **Save cover style, model parameters and title layout in a lockable style pack, then generate and inspect a consistent cover set.**
 
-`v0.5.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
+`v0.8.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
 
 [Website](https://coverlock.lei6393.com) · [Demo record](docs/demo-results.json)
 
@@ -28,7 +28,7 @@ Cover batches require repeated decisions about image style, title layout and can
 
 stylepack.py owns YAML and lock hashes. Model adapters create text-free visuals; compose.py places titles using dimensions and safe zones from rules.py. gallery.py builds a contact sheet from recorded compose-time checks. Model quality and local layout checks are separate concerns.
 
-Platform rules are in [assets/rules](assets/rules/), with a [sample pack](assets/stylepacks/example.yaml). v0.5.0 verifies the original pack lock before applying a model override.
+Platform rules are in [assets/rules](assets/rules/), with a [sample pack](assets/stylepacks/example.yaml). The original pack's lock is verified before a model override is applied.
 
 ## Install
 

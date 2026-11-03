@@ -228,3 +228,71 @@ def test_regen_cli_clean_error_on_empty_title(tmp_path):
     # The set on disk is untouched by the failed regen.
     after = {p.name: p.read_bytes() for p in sorted(out.glob("cover_*.png"))}
     assert before == after
+
+
+# --------------------------------------------------------------------------- #
+# unknown --platform / --size is a clean usage error (v0.8.0)
+# --------------------------------------------------------------------------- #
+def test_cli_clean_error_on_unknown_platform_and_size(tmp_path):
+    """Regression for fix-cli-unhandled-rule-error.
+
+    ``gen`` (both paths) and ``rules`` resolved platform rules / the named size
+    without translating the library's ``RuleError``, so a typo'd ``--size`` or
+    ``--platform`` escaped as a raw traceback with exit 1 while every other
+    user-input failure is a clean ``BadParameter`` (exit 2). They now share
+    ``_rules_and_size`` / the rules command's guard and surface ``Error: …``.
+    """
+    from typer.testing import CliRunner
+
+    from coverlock.rules import RuleError
+
+    titles = tmp_path / "t.txt"
+    titles.write_text("一\n", encoding="utf-8")
+    runner = CliRunner()
+
+    cases = [
+        ["rules", "--platform", "nope"],
+        ["gen", "--titles", str(titles), "--out", str(tmp_path / "o1"), "--size", "9:16"],
+        [
+            "gen", "--pack", str(_locked_mock_pack(tmp_path)),
+            "--titles", str(titles), "--out", str(tmp_path / "o2"), "--size", "nope",
+        ],
+    ]
+    for argv in cases:
+        res = runner.invoke(cli_mod.app, argv)
+        assert res.exit_code == 2, (argv, res.output)
+        assert not isinstance(res.exception, RuleError)
+        assert "Error" in res.output
+
+
+# --------------------------------------------------------------------------- #
+# '#'-prefixed titles are titles, not comments (v0.8.0)
+# --------------------------------------------------------------------------- #
+def test_read_titles_keeps_hash_prefixed_titles(tmp_path):
+    """Regression for fix-titles-hash-line-dropped.
+
+    ``_read_titles`` silently dropped any line starting with ``#`` (an
+    undocumented comment convention), so legitimately numbered titles like
+    ``#1 极简封面`` vanished without a warning even though ``--titles`` and the
+    README promise one cover title per (non-blank) line. Every non-blank line
+    is now a title; an empty/all-blank file still raises.
+    """
+    import typer
+    from typer.testing import CliRunner
+
+    titles = tmp_path / "t.txt"
+    titles.write_text("#1 极简封面\n#2 莫兰迪配色\n正常标题\n", encoding="utf-8")
+    assert cli_mod._read_titles(titles) == ["#1 极简封面", "#2 莫兰迪配色", "正常标题"]
+
+    out = tmp_path / "out"
+    res = CliRunner().invoke(
+        cli_mod.app,
+        ["gen", "--model", "mock", "--titles", str(titles), "--out", str(out)],
+    )
+    assert res.exit_code == 0, res.output
+    assert (out / "cover_03.png").is_file()
+
+    blank = tmp_path / "blank.txt"
+    blank.write_text("\n   \n", encoding="utf-8")
+    with pytest.raises(typer.BadParameter):
+        cli_mod._read_titles(blank)
