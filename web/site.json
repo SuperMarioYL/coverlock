@@ -62,8 +62,8 @@
         "en": "Inspect actual bounds"
       },
       "body": {
-        "zh": "合成阶段的标题边界写入 sidecar。",
-        "en": "Compose-time title bounds are saved in the sidecar."
+        "zh": "合成阶段的标题边界写入 sidecar；无法解码的封面按不合规计算。",
+        "en": "Compose-time title bounds are saved in the sidecar; a cover that cannot be decoded counts as non-compliant."
       }
     },
     {
@@ -165,6 +165,26 @@
         "body": {
           "zh": "改动锁定字段需重新 lock；已有套图要按新风格整体重生成。",
           "en": "Relock after editing locked fields, then regenerate existing sets under the new style."
+        }
+      },
+      {
+        "title": {
+          "zh": "封面文件损坏时",
+          "en": "When a cover file is damaged"
+        },
+        "body": {
+          "zh": "gallery 会把无法打开的封面记为不合规，并继续检查其余封面；底部的自证数字始终描述整张套图。",
+          "en": "Gallery records a cover it cannot open as non-compliant and keeps auditing the rest; the footer numbers always describe the whole set."
+        }
+      },
+      {
+        "title": {
+          "zh": "输入被拒绝而不是被忽略",
+          "en": "Inputs are rejected, not ignored"
+        },
+        "body": {
+          "zh": "lock 会拒绝没有规则表的平台；不支持的 title_box_ref 与无法解析的字号也会在加载时报错，不会静默失效。",
+          "en": "Lock refuses a platform without a rule table; an unsupported title_box_ref or unparseable font size fails at load instead of silently doing nothing."
         }
       }
     ]
