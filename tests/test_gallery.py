@@ -513,3 +513,54 @@ def test_gallery_audits_covers_beyond_max_covers(tmp_path):
     res = CliRunner().invoke(app, ["gallery", "--out", str(out)])
     assert res.exit_code == 1
     assert "10/11" in res.output
+
+
+# --------------------------------------------------------------------------- #
+# unreadable / truncated covers are audited, not crashes (v0.9.0)
+# --------------------------------------------------------------------------- #
+def test_gallery_audits_unreadable_and_truncated_covers(tmp_path):
+    """Regression for fix-gallery-unreadable-cover-crash.
+
+    An unreadable cover used to abort the whole audit with a raw PIL traceback
+    (``UnidentifiedImageError`` at ``Image.open`` in ``audit_cover``, or
+    ``OSError: image file is truncated`` in the grid's thumbnail reopen), and a
+    merely truncated PNG still reported its header size so it was counted
+    size-compliant with the sidecar's safe-zone verdict — a cover whose pixels
+    cannot be decoded was self-proven compliant. Both are now reported as
+    non-compliant: the footer describes the whole set honestly, the CLI exits 1
+    with a footer (no traceback), and an untouched set still self-proves.
+    """
+    from typer.testing import CliRunner
+
+    from coverlock import cli as cli_mod
+
+    path = _locked_mock_pack(tmp_path)
+    pack = sp.load_pack(path)
+    out = tmp_path / "out"
+    sp.render_set(pack, ["标题一", "标题二", "标题三"], out)
+
+    (out / "cover_02.png").write_bytes(b"not a png")
+    data = (out / "cover_03.png").read_bytes()
+    (out / "cover_03.png").write_bytes(data[:200])  # truncated but header-readable
+
+    report = build_gallery(covers_dir=out)
+    assert report.total == 3
+    assert report.size_compliant_count == 1
+    assert report.safe_zone_count == 1
+    assert not report.all_compliant
+    assert report.footer == "size-compliant 1/3 · titles-in-safe-zone 1/3"
+    assert report.image_path.is_file()
+
+    res = CliRunner().invoke(cli_mod.app, ["gallery", "--out", str(out)])
+    assert res.exit_code == 1
+    assert "size-compliant 1/3" in res.output
+    assert "UnidentifiedImageError" not in res.output
+    assert "OSError" not in res.output
+
+    # An untouched set with no unreadable cover still reports the full pass.
+    clean = tmp_path / "clean"
+    sp.render_set(pack, ["标题一", "标题二", "标题三"], clean)
+    clean_report = build_gallery(covers_dir=clean)
+    assert clean_report.size_compliant_count == 3
+    assert clean_report.safe_zone_count == 3
+    assert clean_report.all_compliant

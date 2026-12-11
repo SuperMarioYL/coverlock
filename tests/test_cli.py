@@ -296,3 +296,81 @@ def test_read_titles_keeps_hash_prefixed_titles(tmp_path):
     blank.write_text("\n   \n", encoding="utf-8")
     with pytest.raises(typer.BadParameter):
         cli_mod._read_titles(blank)
+
+
+# --------------------------------------------------------------------------- #
+# packless gen keeps the CLI's clean error surface (v0.9.0)
+# --------------------------------------------------------------------------- #
+def test_packless_gen_clean_error_on_bad_main_visual(tmp_path):
+    """Regression for fix-packless-gen-raw-traceback.
+
+    ``_gen_from_pack`` already translated a failing render into the CLI's clean
+    ``BadParameter``, but the packless loop called the model + ``compose_cover``
+    unguarded, so a provider returning non-image bytes (a proxy error page, a
+    truncated download) escaped as a raw ``UnidentifiedImageError`` traceback.
+    Both gen paths now surface the same ``Error: …`` + exit 2.
+    """
+    from PIL import UnidentifiedImageError
+    from typer.testing import CliRunner
+
+    from coverlock import models
+
+    class _GarbageModel:
+        name = "garbage-test"
+
+        def generate(self, request):
+            return b"<html>502 Bad Gateway</html>"
+
+    models.register_model("garbage-test", _GarbageModel)
+    try:
+        titles = tmp_path / "t.txt"
+        titles.write_text("标题一\n", encoding="utf-8")
+        res = CliRunner().invoke(
+            cli_mod.app,
+            ["gen", "--model", "garbage-test", "--titles", str(titles), "--out", str(tmp_path / "o")],
+        )
+        assert res.exit_code == 2, res.output
+        assert "Error" in res.output
+        assert not isinstance(res.exception, UnidentifiedImageError)
+    finally:
+        models._EAGER.pop("garbage-test", None)
+
+
+# --------------------------------------------------------------------------- #
+# titles input: BOM-tolerant UTF-8, clean error otherwise (v0.9.0)
+# --------------------------------------------------------------------------- #
+def test_read_titles_strips_bom_and_rejects_non_utf8(tmp_path):
+    """Regression for fix-titles-bom-and-non-utf8.
+
+    A UTF-8 BOM file used to keep ``\\ufeff`` inside cover 1's title (drawn into
+    the cover and persisted in the sidecar); a GBK file (the default of legacy
+    Windows editors) crashed with a raw ``UnicodeDecodeError``. The reader is now
+    ``utf-8-sig`` and translates an undecodable file into the CLI's clean error.
+    """
+    import typer
+    from PIL import Image
+    from typer.testing import CliRunner
+
+    bom = tmp_path / "bom.txt"
+    bom.write_bytes("\ufeff标题一\n标题二\n".encode("utf-8"))
+    assert cli_mod._read_titles(bom) == ["标题一", "标题二"]
+
+    out = tmp_path / "out"
+    res = CliRunner().invoke(
+        cli_mod.app,
+        ["gen", "--model", "mock", "--titles", str(bom), "--out", str(out)],
+    )
+    assert res.exit_code == 0, res.output
+    assert sp.read_sidecar(out)["titles"] == ["标题一", "标题二"]
+    assert Image.open(out / "cover_01.png").size == (1080, 1350)
+
+    gbk = tmp_path / "gbk.txt"
+    gbk.write_bytes("标题一\n".encode("gbk"))
+    with pytest.raises(typer.BadParameter):
+        cli_mod._read_titles(gbk)
+    bad = CliRunner().invoke(
+        cli_mod.app,
+        ["gen", "--model", "mock", "--titles", str(gbk), "--out", str(tmp_path / "o2")],
+    )
+    assert bad.exit_code == 2
+    assert "Error" in bad.output

@@ -553,3 +553,50 @@ def test_regen_refuses_packless_set(tmp_path):
     side2 = sp.read_sidecar(out)
     assert side2["pack_id"] is None
     assert side2["locked_sha"] is None
+
+
+# --------------------------------------------------------------------------- #
+# lock validates what it freezes (v0.9.0)
+# --------------------------------------------------------------------------- #
+def test_lock_rejects_unknown_platform(tmp_path):
+    """Regression for fix-lock-freezes-unusable-platform.
+
+    ``platform`` is part of LOCKED_FIELDS, but ``lock_pack`` never checked that a
+    rule table exists for it: a pack with ``platform: weibo`` locked successfully
+    ("the style is now frozen") and then every render path failed with "no rule
+    file". ``lock`` now validates the platform and writes nothing on failure.
+    """
+    path = init_pack("badplat", out_dir=tmp_path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["platform"] = "weibo"
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(StylePackError):
+        lock_pack(path)
+    # Nothing was frozen: the draft still carries no locked_sha.
+    assert load_pack(path).locked_sha is None
+
+
+def test_layout_rejects_unknown_box_ref_and_non_numeric_size(tmp_path):
+    """Regression for fix-layout-silently-ignored-fields.
+
+    ``layout.title_box_ref`` was accepted and read nowhere, and a quoted
+    ``size_pt: "88"`` loaded as ``None`` (rendering at the platform default), so
+    a locked layout field could change nothing. Unsupported box refs now raise;
+    a numeric string is honoured as the real font size.
+    """
+    def _write_pack(name, layout):
+        path = init_pack(name, out_dir=tmp_path)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data["layout"].update(layout)
+        path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        return path
+
+    with pytest.raises(StylePackError):
+        load_pack(_write_pack("boxbad", {"title_box_ref": "title_only"}))
+
+    ok = load_pack(_write_pack("quoted", {"title_style": {"size_pt": "88"}}))
+    assert ok.title_max_pt == 88
+
+    with pytest.raises(StylePackError):
+        load_pack(_write_pack("tall", {"title_style": {"size_pt": "tall"}}))

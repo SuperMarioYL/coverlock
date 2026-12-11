@@ -36,7 +36,7 @@ import yaml
 
 from .compose import ComposedCover, compose_cover
 from .models import ImageRequest, get_model
-from .rules import PlatformRules, load_platform_rules_cached
+from .rules import PlatformRules, RuleError, load_platform_rules_cached
 
 __all__ = [
     "StylePack",
@@ -175,6 +175,33 @@ def _as_mapping(value: Any, ctx: str) -> "dict[str, Any]":
     return dict(value)
 
 
+def _parse_size_pt(value: Any) -> Optional[int]:
+    """Parse ``layout.title_style.size_pt`` into the title's max font size.
+
+    Accepts an int, a float, or a numeric string (YAML authors routinely quote
+    numbers). A present-but-unusable value raises instead of being dropped: the
+    whole ``layout`` block is part of LOCKED_FIELDS, so a silently ignored size
+    would let the lock claim a font size the covers never used.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise StylePackError(
+            f"style-pack: layout.title_style.size_pt must be a number, got {value!r}"
+        )
+    try:
+        size = int(value)
+    except (TypeError, ValueError) as exc:
+        raise StylePackError(
+            f"style-pack: layout.title_style.size_pt must be a number, got {value!r}"
+        ) from exc
+    if size <= 0:
+        raise StylePackError(
+            f"style-pack: layout.title_style.size_pt must be positive, got {value!r}"
+        )
+    return size
+
+
 def _pack_from_dict(data: Mapping[str, Any], source: Optional[Path]) -> StylePack:
     if not isinstance(data, Mapping):
         raise StylePackError("style-pack: top-level document must be a mapping")
@@ -205,8 +232,19 @@ def _pack_from_dict(data: Mapping[str, Any], source: Optional[Path]) -> StylePac
     title_style = _as_mapping(layout.get("title_style"), "layout.title_style")
     title_color = title_style.get("color")
     title_align = title_style.get("align")
+    title_box_ref = layout.get("title_box_ref")
     size_pt = title_style.get("size_pt")
     font_path = layout.get("title_font")
+
+    # ``layout`` is a LOCKED_FIELDS entry: a value that is not actually honoured
+    # would be frozen into the style identity while changing nothing. The title
+    # is only ever typeset into the platform safe-zone, so any other box
+    # reference is rejected rather than silently ignored.
+    if title_box_ref is not None and str(title_box_ref) != "safe_zone":
+        raise StylePackError(
+            f"style-pack: layout.title_box_ref {title_box_ref!r} is not supported; "
+            f"only 'safe_zone' is (titles are typeset inside the platform safe-zone)"
+        )
 
     platform = str(data.get("platform", "xiaohongshu"))
 
@@ -223,7 +261,7 @@ def _pack_from_dict(data: Mapping[str, Any], source: Optional[Path]) -> StylePac
         palette=palette,
         title_color=str(title_color) if title_color else None,
         title_align=str(title_align) if title_align else None,
-        title_max_pt=int(size_pt) if isinstance(size_pt, (int, float)) else None,
+        title_max_pt=_parse_size_pt(size_pt),
         font_path=str(font_path) if font_path else None,
         locked_sha=locked_sha,
         source_path=Path(source) if source else None,
@@ -355,6 +393,16 @@ def lock_pack(pack_path: str | Path) -> str:
     """
     p = Path(pack_path)
     pack = load_pack(p)  # validates schema
+    # ``platform`` selects the rule table every render path loads, and it is part
+    # of the locked identity. Freezing a pack whose platform has no rule file
+    # would print "the style is now frozen" for a style that can never produce a
+    # cover; reject it here so `lock` means what it says.
+    try:
+        load_platform_rules_cached(pack.platform)
+    except RuleError as exc:
+        raise StylePackError(
+            f"style-pack {p} cannot be locked: {exc}"
+        ) from exc
     sha = compute_sha(pack.raw)
 
     # Re-serialise from the ORIGINAL text so we preserve comments/formatting and

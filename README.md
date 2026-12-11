@@ -9,7 +9,7 @@
 
 **把封面风格、模型参数与标题布局保存成可锁定的 style-pack，重复生成并检查一套封面。**
 
-`v0.8.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
+`v0.9.0` · `Python 3.12+` · [Apache-2.0](LICENSE)
 
 [Website](https://coverlock.lei6393.com) · [Demo record](docs/demo-results.json)
 

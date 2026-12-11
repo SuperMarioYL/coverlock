@@ -58,10 +58,22 @@ def _read_titles(path: Path) -> list[str]:
     former ``not ln.startswith("#")`` filter silently discarded legitimately
     '#'-prefixed titles ("#1 极简封面"), shrinking the set with no warning even
     though ``--titles`` and the README promise one cover title per line.
+
+    Read as ``utf-8-sig`` so a BOM written by a Windows editor is stripped instead
+    of becoming an invisible first character inside cover 1's title. A file that
+    is not UTF-8 at all (e.g. legacy GBK) is a usage error — the CLI's standard
+    clean ``BadParameter`` — not a raw ``UnicodeDecodeError`` traceback.
     """
     if not path.is_file():
         raise typer.BadParameter(f"titles file not found: {path}")
-    lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()]
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise typer.BadParameter(
+            f"titles file {path} is not valid UTF-8 ({exc}); "
+            f"re-save it as UTF-8 (e.g. `iconv -f GBK -t UTF-8`)."
+        )
+    lines = [ln.strip() for ln in text.splitlines()]
     titles = [ln for ln in lines if ln]
     if not titles:
         raise typer.BadParameter(f"titles file {path} has no usable lines")
@@ -143,8 +155,14 @@ def gen(
             height=size_spec.height,
             seed=(seed + i) if seed is not None else None,
         )
-        main_visual = image_model.generate(req)
-        cover = compose_cover(main_visual, title, rules, size_name=size_spec.name)
+        # Mirror _gen_from_pack: a provider returning non-image/truncated bytes or
+        # a zero-area visual is a usage-visible failure, not a PIL traceback. Both
+        # gen paths must surface the same clean `Error: …` + exit 2.
+        try:
+            main_visual = image_model.generate(req)
+            cover = compose_cover(main_visual, title, rules, size_name=size_spec.name)
+        except Exception as exc:  # ModelError, UnidentifiedImageError, ComposeError…
+            raise typer.BadParameter(str(exc))
         dest = out / f"cover_{i:02d}.png"
         cover.save(dest)
         rep = cover.report

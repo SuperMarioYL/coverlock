@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
 from .rules import PlatformRules, Rect, RuleError, SizeSpec, load_platform_rules_cached
 from .compose import ComposeError, layout_title
@@ -146,6 +146,23 @@ def _recompute_safe_zone(
     return size.safe_zone.contains(layout.block)
 
 
+def _read_cover_size(path: Path) -> tuple[int, int]:
+    """Return a cover's pixel size, verifying the file fully decodes.
+
+    ``Image.open`` is lazy: a truncated PNG still reports its header size, so a
+    size-only read would count an undecodable cover as size-compliant. ``verify``
+    forces the file's own integrity check (PNG chunk CRCs, JPEG structure) and
+    raises ``OSError`` for a truncated/corrupt body, while a non-image raises
+    ``UnidentifiedImageError`` at ``open``. Both mean the pixels cannot be
+    audited, so both are reported by the caller as non-compliant instead of
+    crashing the whole sheet (no traceback, no header-only pass).
+    """
+    with Image.open(path) as im:
+        size = im.size
+        im.verify()
+    return size
+
+
 def audit_cover(
     path: Path,
     rules: PlatformRules,
@@ -166,9 +183,21 @@ def audit_cover(
     was never laid out in the safe-zone of its current size. Otherwise it
     falls back to re-deriving the layout from the sidecar title — but only when
     the cover on disk actually IS that named size; otherwise it reports ``False``.
+
+    A cover whose file cannot be opened or fully decoded (not an image, or a
+    truncated/interrupted write) is reported as non-compliant — size and
+    safe-zone both False — because an unreadable cover is provably not a
+    verified compliant cover. Raising here would abort the audit of every other
+    cover and print a traceback, contradicting the footer's "never lie about a
+    set it didn't actually check" guarantee.
     """
-    with Image.open(path) as im:
-        w, h = im.size
+    try:
+        w, h = _read_cover_size(path)
+    except (UnidentifiedImageError, OSError):
+        return CoverAudit(
+            path=path, width=0, height=0, size_name=None,
+            size_compliant=False, title_in_safe_zone=False,
+        )
     size = _matching_size(rules, w, h)
     # The persisted verdict was computed at compose time for the sidecar's
     # declared ``size_name``; it is only valid for a cover whose pixels still
@@ -446,6 +475,24 @@ def build_gallery(
     )
 
 
+def _cell_aspect(paths: Sequence[Path]) -> float:
+    """Height/width ratio for the thumbnail cells, from the first decodable cover.
+
+    Every cell uses one aspect so the grid stays a tidy contact sheet. The first
+    cover may be unreadable (audit_cover reports it as non-compliant), so probe
+    in order and fall back to the 4:5 ratio when nothing decodes.
+    """
+    for path in paths:
+        try:
+            with Image.open(path) as im:
+                w, h = im.size
+            if w:
+                return h / w
+        except (UnidentifiedImageError, OSError):
+            continue
+    return 1.25
+
+
 def _compose_grid(
     audits: Sequence[CoverAudit],
     *,
@@ -462,10 +509,10 @@ def _compose_grid(
     n = len(placed)
     rows, cols = _grid_shape(n)
 
-    # Uniform thumbnail cells (use the first cover's aspect for the cell height).
-    with Image.open(placed[0].path) as first:
-        fw, fh = first.size
-    aspect = fh / fw if fw else 1.25
+    # Uniform thumbnail cells (use the first READABLE cover's aspect for the cell
+    # height; an unreadable cover keeps its empty card + "✗" badges rather than
+    # aborting the sheet).
+    aspect = _cell_aspect([a.path for a in placed])
     thumb_h = int(round(thumb_width * aspect))
 
     gutter = 24
@@ -497,9 +544,15 @@ def _compose_grid(
         # Card backdrop.
         draw.rounded_rectangle((x - 6, y - 6, x + thumb_width + 6, y + thumb_h + 6), radius=14, fill=_CARD_BG)
 
-        with Image.open(audit.path) as im:
-            thumb = im.convert("RGB").resize((thumb_width, thumb_h), Image.LANCZOS)
-        canvas.paste(thumb, (x, y))
+        try:
+            with Image.open(audit.path) as im:
+                thumb = im.convert("RGB").resize((thumb_width, thumb_h), Image.LANCZOS)
+                thumb.load()
+            canvas.paste(thumb, (x, y))
+        except (UnidentifiedImageError, OSError):
+            # Unreadable cover: leave the card empty; the "✗" badges below still
+            # report its audited verdict instead of aborting the whole sheet.
+            pass
 
         # Compliance badges, bottom-right of each thumbnail.
         size_label = f"{audit.size_name or '?'} ✓" if audit.size_compliant else "size ✗"

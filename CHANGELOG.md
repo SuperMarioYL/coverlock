@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
+### Fixed
+
+- **The gallery audits an unreadable cover instead of crashing or passing it** — a
+  cover file that is not an image raised `UnidentifiedImageError` from `audit_cover`,
+  and a truncated PNG still reported its header size, so it was counted
+  size-compliant with the sidecar's safe-zone verdict; the thumbnail reopen then
+  aborted the whole sheet with `OSError: image file is truncated`. `audit_cover` now
+  fully verifies the file and reports an undecodable cover as non-compliant (size and
+  safe-zone both `✗`), and the grid leaves an empty card for it — the footer
+  describes the whole set honestly (`1/3` in the reproduction) and the CLI exits 1
+  without a traceback.
+- **`lock` rejects a pack whose platform has no rule table** — `platform` is part of
+  the locked identity, but `lock_pack` never resolved it, so a pack with
+  `platform: weibo` printed "the style is now frozen" and every render path then
+  failed with "no rule file". `lock` now validates the platform (naming the
+  available ones) and writes nothing on failure.
+- **The packless `gen` path keeps the clean error surface** — a provider returning
+  non-image bytes escaped as a raw `UnidentifiedImageError` traceback on the packless
+  path while `--pack` translated the same failure into `Error: …` + exit 2. Both
+  paths now share the translation.
+- **Titles files are read BOM-tolerantly and non-UTF-8 is a clean error** — a UTF-8
+  BOM was kept inside cover 1's title (`'\ufeff标题一'`, drawn and persisted), and a
+  GBK file (legacy Windows editors) crashed with `UnicodeDecodeError`. The reader is
+  now `utf-8-sig` and translates an undecodable file into the CLI's standard
+  `Error: …` + exit 2.
+- **Two silently ignored layout fields are validated** — `layout.title_box_ref` was
+  accepted and read nowhere, and a quoted `size_pt: "88"` loaded as `None` (rendering
+  at the platform default). Unsupported box refs now raise, and a numeric string is
+  honoured as the real font size, so a locked layout field always has an effect.
+
 ## [0.8.0] - 2026-11-04
 
 ### Fixed
@@ -193,7 +225,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CLI** (`coverlock`) — the full `init → lock → gen → regen → gallery` loop,
   plus `models` and `rules` introspection commands.
 
-[Unreleased]: https://github.com/SuperMarioYL/coverlock/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/coverlock/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/SuperMarioYL/coverlock/compare/v0.5.0...v0.6.0
